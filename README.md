@@ -11,3 +11,23 @@ Abra `MonitorArMidea.exe`. Para atualizar uma instalação, encerre a versão ab
 Na raiz do projeto, execute `bash linux/instalar.sh` e adicione o widget **Monitor Ar Midea** ao painel. Se a versão anterior ainda estiver em uso, encerre e inicie a sessão do Plasma.
 
 Em ambas as versões, use **Configurar HA** para informar o endereço e o token do Home Assistant. As posições ficam disponíveis para aparelhos ligados com os seletores de direção expostos pelo Home Assistant.
+
+## Imagens no KDE Plasma
+
+### Na barra de tarefas
+
+O widget mostra quantos aparelhos estão ligados e o consumo total disponível. Clique para abrir o painel de controle.
+
+![Monitor Ar Midea na barra do KDE Plasma, com os aparelhos desligados e consumo total de 19,8 W](docs/imagens/01-widget-na-barra.png)
+
+### Painel e controles das aletas
+
+O painel escuro é uma captura da sessão do KDE. As três telas claras mostram o widget em execução com dados de demonstração, incluindo as respostas simuladas do Home Assistant.
+
+| Painel aberto a partir da barra | Cinco alturas da aleta |
+| --- | --- |
+| <img src="docs/imagens/02-painel-aberto.png" width="390" alt="Painel aberto na Sala, com temperatura, ventilação e os controles de posição indisponíveis enquanto o aparelho está desligado"> | <img src="docs/imagens/03-posicao-vertical.png" width="390" alt="Cinco botões do topo à base, com a posição Topo selecionada e confirmada na demonstração"> |
+
+| Posições horizontais | Aplicar a todos os aparelhos ligados |
+| --- | --- |
+| <img src="docs/imagens/04-posicao-horizontal.png" width="390" alt="Menu de posições horizontais da aleta aberto, da esquerda à direita"> | <img src="docs/imagens/05-todos-os-ligados.png" width="390" alt="Modo Todos os ligados com a posição Base aplicada ao Quarto e à Sala e o Escritório desligado"> |
