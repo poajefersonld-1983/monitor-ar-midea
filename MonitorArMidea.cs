@@ -335,9 +335,9 @@ static class HaClient
     static string[] GetStrArray(Dictionary<string, object> d, string k)
     {
         if (d == null || !d.ContainsKey(k) || d[k] == null) return null;
-        var arr = d[k] as object[];
+        var arr = d[k] as System.Collections.IList;
         if (arr == null) return null;
-        return arr.Where(x => x != null).Select(x => Convert.ToString(x, CultureInfo.InvariantCulture)).ToArray();
+        return arr.Cast<object>().Where(x => x != null).Select(x => Convert.ToString(x, CultureInfo.InvariantCulture)).ToArray();
     }
 }
 
