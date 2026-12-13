@@ -14,7 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 XDG_CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 CONFIG = XDG_CONFIG / "monitor-ar-midea" / "settings.json"
 SOLAR_CONFIG = XDG_CONFIG / "monitor-solar" / "settings.json"
-DEFAULTS = {"url": "", "token": ""}
+DEFAULTS = {"url": "", "token": "", "room_order": []}
 
 HVAC_ORDER = ("cool", "auto", "dry", "heat", "fan_only", "off")
 
@@ -134,6 +134,21 @@ def preset_label(mode):
     return PRESET_LABELS.get((mode or "").lower(), mode or "—")
 
 
+def normalize_room_order(raw):
+    if not isinstance(raw, list):
+        return []
+    order = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        eid = item.strip()
+        if eid and eid not in seen:
+            seen.add(eid)
+            order.append(eid)
+    return order
+
+
 def load_settings():
     for path, import_to_own in ((CONFIG, False), (SOLAR_CONFIG, True)):
         try:
@@ -141,7 +156,11 @@ def load_settings():
             url = str(data.get("url") or "").strip().rstrip("/")
             token = str(data.get("token") or "").strip()
             if url and token:
-                settings = {"url": url, "token": token}
+                settings = {
+                    "url": url,
+                    "token": token,
+                    "room_order": [] if import_to_own else normalize_room_order(data.get("room_order")),
+                }
                 if import_to_own:
                     try:
                         save_settings(settings)
@@ -150,7 +169,7 @@ def load_settings():
                 return settings
         except (FileNotFoundError, ValueError, TypeError, OSError):
             continue
-    return DEFAULTS.copy()
+    return {"url": "", "token": "", "room_order": []}
 
 
 def save_settings(settings):
@@ -159,7 +178,12 @@ def save_settings(settings):
         temp = Path(output.name)
         try:
             os.chmod(temp, 0o600)
-            json.dump({"url": settings["url"], "token": settings["token"]}, output, ensure_ascii=False)
+            payload = {
+                "url": settings["url"],
+                "token": settings["token"],
+                "room_order": normalize_room_order(settings.get("room_order")),
+            }
+            json.dump(payload, output, ensure_ascii=False)
             output.close()
             temp.replace(CONFIG)
         finally:
@@ -318,7 +342,9 @@ def get_climates(settings):
             "total_energy_text": f"{fmt_pt(tot_kwh, 1)} kWh" if tot_kwh is not None else "",
         })
 
-    climates.sort(key=lambda c: c["short_name"].casefold())
+    order = normalize_room_order(settings.get("room_order"))
+    order_index = {eid: idx for idx, eid in enumerate(order)}
+    climates.sort(key=lambda c: (order_index.get(c["entity_id"], len(order_index)), c["short_name"].casefold()))
     return climates
 
 
@@ -468,6 +494,27 @@ def set_airflow(target, axis, position):
     return result
 
 
+def set_room_order(order_json):
+    try:
+        raw = json.loads(order_json)
+    except ValueError:
+        raise MonitorError("Ordem dos ambientes inválida.") from None
+    if not isinstance(raw, list):
+        raise MonitorError("Ordem dos ambientes inválida.")
+    ids = normalize_room_order(raw)
+    if not ids:
+        raise MonitorError("Ordem dos ambientes inválida.")
+
+    settings = load_settings()
+    previous = normalize_room_order(settings.get("room_order"))
+    settings["room_order"] = ids + [eid for eid in previous if eid not in ids]
+    try:
+        save_settings(settings)
+    except OSError:
+        raise MonitorError("Não foi possível salvar a ordem dos ambientes.") from None
+    return build_snapshot()
+
+
 def turn_off_all():
     settings = load_settings()
     climates = get_climates(settings)
@@ -508,9 +555,11 @@ def configure_dialog():
     form.addRow(note)
 
     def submit():
+        current_order = load_settings().get("room_order", [])
         next_settings = {
             "url": url_edit.text().strip().rstrip("/"),
             "token": token_edit.text().strip(),
+            "room_order": current_order,
         }
         try:
             validate_settings(next_settings)
@@ -540,6 +589,8 @@ def main(argv):
             result = set_swing(argv[1], argv[2])
         elif len(argv) == 4 and argv[0] == "--set-airflow":
             result = set_airflow(argv[1], argv[2], argv[3])
+        elif len(argv) == 2 and argv[0] == "--set-order":
+            result = set_room_order(argv[1])
         elif argv == ["--turn-off-all"]:
             result = turn_off_all()
         else:

@@ -17,13 +17,14 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: AssemblyVersion("1.1.2.0")]
-[assembly: AssemblyFileVersion("1.1.2.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 class HaSettings
 {
     public string Url = "";
     public string Token = "";
+    public string[] RoomOrder = new string[0];
 }
 
 sealed class AirflowSelector
@@ -1007,6 +1008,8 @@ sealed class MideaMonitorApp : ApplicationContext
             if (d == null) return false;
             if (d.ContainsKey("Url") && d["Url"] != null) result.Url = Convert.ToString(d["Url"]);
             if (d.ContainsKey("Token") && d["Token"] != null) result.Token = Convert.ToString(d["Token"]);
+            if (d.ContainsKey("RoomOrder") && d["RoomOrder"] != null)
+                result.RoomOrder = js.ConvertToType<string[]>(d["RoomOrder"]);
             return !String.IsNullOrEmpty(result.Url);
         }
         catch { return false; }
@@ -1069,7 +1072,7 @@ sealed class MideaMonitorApp : ApplicationContext
         {
             var data = await HaClient.GetClimates(settings);
             if (closed) return;
-            climates = data;
+            climates = OrderedRooms(data, settings.RoomOrder);
             lastError = "";
             RenderAll();
         }
@@ -1145,21 +1148,96 @@ sealed class MideaMonitorApp : ApplicationContext
         UpdatePosition();
     }
 
+    static List<ClimateEntity> OrderedRooms(List<ClimateEntity> rooms, string[] order)
+    {
+        return rooms.OrderBy(c => {
+            int index = Array.IndexOf(order, c.EntityId);
+            return index < 0 ? Int32.MaxValue : index;
+        }).ToList();
+    }
+
+    void MoveRoom(string id, int destination)
+    {
+        int source = climates.FindIndex(c => c.EntityId == id);
+        if (source < 0 || destination < 0 || destination >= climates.Count || source == destination) return;
+        var ids = climates.Select(c => c.EntityId).ToList();
+        ids.RemoveAt(source);
+        ids.Insert(destination, id);
+        var previous = settings.RoomOrder;
+        settings.RoomOrder = ids.Concat(previous.Except(ids)).ToArray();
+        try { SaveSettings(settings); }
+        catch
+        {
+            settings.RoomOrder = previous;
+            MessageBox.Show(panel, "Não foi possível salvar a ordem dos ambientes.", "Monitor Ar Midea");
+            return;
+        }
+        climates = OrderedRooms(climates, settings.RoomOrder);
+        RenderTabs();
+        RenderTaskbar();
+    }
+
+    sealed class RoomDrag
+    {
+        public string Id;
+    }
+
+    void EnableRoomOrdering(RoomTabButton tab)
+    {
+        tip.SetToolTip(tab, "Arraste para mudar a ordem ou clique com o botão direito.");
+        tab.Click += (s, e) => {
+            activeEntityId = (string)tab.Tag;
+            RenderTabs();
+            RenderActiveRoom();
+        };
+        Rectangle threshold = Rectangle.Empty;
+        tab.MouseDown += (s, e) => {
+            if (e.Button != MouseButtons.Left) return;
+            var size = SystemInformation.DragSize;
+            threshold = new Rectangle(e.X - size.Width / 2, e.Y - size.Height / 2, size.Width, size.Height);
+        };
+        tab.MouseMove += (s, e) => {
+            if (!tab.Capture || e.Button != MouseButtons.Left || threshold.IsEmpty ||
+                threshold.Contains(e.Location) || climates.Count < 2) return;
+            threshold = Rectangle.Empty;
+            tab.Capture = false;
+            tab.DoDragDrop(new RoomDrag { Id = (string)tab.Tag }, DragDropEffects.Move);
+        };
+        tab.AllowDrop = true;
+        tab.DragEnter += (s, e) => {
+            if (e.Data.GetDataPresent(typeof(RoomDrag))) e.Effect = DragDropEffects.Move;
+        };
+        tab.DragDrop += (s, e) => {
+            var drag = e.Data.GetData(typeof(RoomDrag)) as RoomDrag;
+            if (drag != null) MoveRoom(drag.Id, roomTabs.IndexOf(tab));
+        };
+
+        var moves = new ContextMenuStrip();
+        var first = moves.Items.Add("Mover para o início", null, (s, e) => MoveRoom((string)tab.Tag, 0));
+        var left = moves.Items.Add("Mover para a esquerda", null, (s, e) => MoveRoom((string)tab.Tag, roomTabs.IndexOf(tab) - 1));
+        var right = moves.Items.Add("Mover para a direita", null, (s, e) => MoveRoom((string)tab.Tag, roomTabs.IndexOf(tab) + 1));
+        moves.Opening += (s, e) => {
+            int index = roomTabs.IndexOf(tab);
+            first.Enabled = left.Enabled = index > 0;
+            right.Enabled = index < roomTabs.Count - 1;
+        };
+        tab.ContextMenuStrip = moves;
+        tab.Disposed += (s, e) => moves.Dispose();
+    }
+
     void RenderTabs()
     {
         if (roomTabs.Count != climates.Count)
         {
-            roomStrip.Controls.Clear();
+            foreach (var oldTab in roomTabs) oldTab.Dispose();
             roomTabs.Clear();
             int count = Math.Max(1, climates.Count);
             int gap = 5;
             int tabW = (roomStrip.Width - gap * (count + 1)) / count;
             for (int i = 0; i < climates.Count; i++)
             {
-                var c = climates[i];
                 var tab = new RoomTabButton { Bounds = new Rectangle(gap + i * (tabW + gap), 5, tabW, roomStrip.Height - 10) };
-                string eid = c.EntityId;
-                tab.Click += (s, e) => { activeEntityId = eid; RenderTabs(); RenderActiveRoom(); };
+                EnableRoomOrdering(tab);
                 roomStrip.Controls.Add(tab);
                 roomTabs.Add(tab);
             }
@@ -1168,6 +1246,7 @@ sealed class MideaMonitorApp : ApplicationContext
         {
             var c = climates[i];
             var tab = roomTabs[i];
+            tab.Tag = c.EntityId;
             tab.RoomName = c.ShortName;
             string pw = c.PowerWatts.HasValue ? FormatWatts(c.PowerWatts) : (c.CurrentTemp.HasValue ? String.Format(HaClient.PtBr, "{0:0}°C", c.CurrentTemp.Value) : "—");
             tab.SubText = c.IsOn ? String.Format(HaClient.PtBr, "{0:0}° · {1}", c.TargetTemp, pw) : ("Off · " + pw);
@@ -1358,7 +1437,7 @@ sealed class MideaMonitorApp : ApplicationContext
             }
 
             if (closed || connection != settings) return;
-            climates = fresh;
+            climates = OrderedRooms(fresh, settings.RoomOrder);
             RenderAll();
             var confirmed = new HashSet<string>(AirflowTargets(fresh, room.EntityId, group, vertical)
                 .Where(selector => selector.Position == position).Select(selector => selector.EntityId));
@@ -1540,7 +1619,7 @@ sealed class MideaMonitorApp : ApplicationContext
 
             if (dlg.ShowDialog() == DialogResult.OK)
             {
-                var next = new HaSettings { Url = urlBox.Text.Trim().TrimEnd('/'), Token = tokBox.Text.Trim() };
+                var next = new HaSettings { Url = urlBox.Text.Trim().TrimEnd('/'), Token = tokBox.Text.Trim(), RoomOrder = settings.RoomOrder };
                 if (!String.IsNullOrEmpty(next.Url) && !String.IsNullOrEmpty(next.Token))
                 {
                     settings = next;
@@ -1587,7 +1666,11 @@ sealed class MideaMonitorApp : ApplicationContext
         bool created;
         using (var mutex = new Mutex(true, @"Local\MonitorArMidea", out created))
         {
-            if (created) using (var app = new MideaMonitorApp()) Application.Run(app);
+            if (created) using (var app = new MideaMonitorApp())
+            {
+                if (args.Contains("--show")) app.ShowPanel();
+                Application.Run(app);
+            }
         }
         return 0;
     }

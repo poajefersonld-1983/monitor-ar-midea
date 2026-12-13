@@ -4,11 +4,11 @@ Monitoramento e controle de aparelhos Midea pelo Home Assistant no KDE Plasma 6 
 
 ## Windows 11
 
-Abra `MonitorArMidea.exe`. Para atualizar uma instalação, encerre a versão aberta pelo menu do ícone, substitua o executável e abra novamente. Para compilar pelo código-fonte, abra o PowerShell na pasta do projeto e execute `.\compilar.ps1`.
+Abra `MonitorArMidea.exe`. Na versão 1.2.0 para Windows, arraste uma aba sobre outra para mudar a ordem dos ambientes ou clique com o botão direito na aba e escolha **Mover para o início**, **Mover para a esquerda** ou **Mover para a direita**. A ordem é salva automaticamente e também vale para o menu e a dica da barra de tarefas. Para atualizar uma instalação, encerre a versão aberta pelo menu do ícone, substitua o executável e abra novamente. Para compilar pelo código-fonte, abra o PowerShell na pasta do projeto e execute `.\compilar.ps1`.
 
 ## KDE Plasma 6
 
-Na raiz do projeto, execute `bash linux/instalar.sh` e adicione o widget **Monitor Ar Midea** ao painel. Se a versão anterior ainda estiver em uso, encerre e inicie a sessão do Plasma.
+Na raiz do projeto, execute `bash linux/instalar.sh` e adicione o widget **Monitor Ar Midea** ao painel. Se a versão anterior ainda estiver em uso, encerre e inicie a sessão do Plasma. Na versão 1.2.0, arraste uma aba sobre outra para mudar a ordem dos ambientes ou clique com o botão direito na aba e escolha **Mover para o início**, **Mover para a esquerda** ou **Mover para a direita**. A ordem é salva automaticamente e também vale para a dica da barra de tarefas.
 
 Em ambas as versões, use **Configurar HA** para informar o endereço e o token do Home Assistant. As posições ficam disponíveis para aparelhos ligados com os seletores de direção expostos pelo Home Assistant.
 

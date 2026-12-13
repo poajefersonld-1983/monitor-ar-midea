@@ -29,6 +29,7 @@ PlasmoidItem {
     property string pendingTempEntity: ""
     property bool suppressCombo: false
     property bool allAirflow: false
+    property bool draggingRoom: false
 
     readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
     readonly property bool inPanel: [
@@ -85,7 +86,7 @@ PlasmoidItem {
     }
 
     function refresh() {
-        if (activeCommand || configuring) return;
+        if (activeCommand || configuring || draggingRoom) return;
         runCommand(backendBase + " --read");
     }
 
@@ -96,6 +97,27 @@ PlasmoidItem {
 
     function turnOffAll() {
         runCommand(backendBase + " --turn-off-all", "Desligando todos os aparelhos…");
+    }
+
+    function moveRoom(entityId, destination) {
+        if (configuring || !climates || climates.length < 2) return;
+        var source = -1;
+        for (var i = 0; i < climates.length; i++) {
+            if (climates[i].entity_id === entityId) {
+                source = i;
+                break;
+            }
+        }
+        if (source < 0 || destination < 0 || destination >= climates.length || source === destination) return;
+
+        var reordered = climates.slice();
+        var moved = reordered.splice(source, 1)[0];
+        reordered.splice(destination, 0, moved);
+        var ids = reordered.map(function(c) { return c.entity_id; });
+
+        var nextSnapshot = Object.assign({}, root.snapshot, { climates: reordered });
+        root.snapshot = nextSnapshot;
+        runCommand(backendBase + " --set-order " + quote(JSON.stringify(ids)), "Salvando ordem dos ambientes…");
     }
 
     function angleTargets(axis) {
@@ -299,28 +321,87 @@ PlasmoidItem {
 
                     // Room selector strip
                     Rectangle {
+                        id: roomStrip
                         Layout.fillWidth: true
                         Layout.preferredHeight: 54
                         radius: 10
                         color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.08)
                         visible: root.climates.length > 0
 
+                        property bool dragActive: false
+                        property int dragSourceIndex: -1
+                        property string dragSourceId: ""
+                        property int dragTargetIndex: -1
+                        property real dragPointerX: 0
+                        property real dragOffsetX: 0
+                        property real dragWidth: 0
+                        property var dragModelData: null
+
+                        function resetDrag() {
+                            dragActive = false;
+                            dragSourceIndex = -1;
+                            dragSourceId = "";
+                            dragTargetIndex = -1;
+                            dragPointerX = 0;
+                            dragOffsetX = 0;
+                            dragWidth = 0;
+                            dragModelData = null;
+                            root.draggingRoom = false;
+                        }
+
+                        function targetIndexForX(xInStrip) {
+                            var count = roomRepeater.count;
+                            if (count <= 0) return -1;
+                            if (xInStrip < roomRow.x) return 0;
+                            for (var i = 0; i < count; i++) {
+                                var item = roomRepeater.itemAt(i);
+                                if (!item) continue;
+                                var left = roomRow.x + item.x;
+                                var right = left + item.width;
+                                if (xInStrip <= right) return i;
+                            }
+                            return count - 1;
+                        }
+
+                        Connections {
+                            target: root
+                            function onExpandedChanged() {
+                                if (!root.expanded) {
+                                    roomStrip.resetDrag();
+                                    tabContextMenu.close();
+                                }
+                            }
+                        }
+
                         RowLayout {
+                            id: roomRow
                             anchors.fill: parent
                             anchors.margins: 4
                             spacing: 5
 
                             Repeater {
+                                id: roomRepeater
                                 model: root.climates
                                 delegate: Rectangle {
+                                    id: tabItem
                                     required property var modelData
+                                    required property int index
                                     readonly property bool selected: root.activeClimate && modelData.entity_id === root.activeClimate.entity_id
+                                    readonly property bool isDragged: roomStrip.dragActive && roomStrip.dragSourceIndex === index
+                                    readonly property bool isDropTarget: roomStrip.dragActive && roomStrip.dragTargetIndex === index && roomStrip.dragSourceIndex !== index
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     radius: 8
-                                    color: selected ? Kirigami.Theme.backgroundColor : (tabHover.containsMouse ? Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.07) : "transparent")
-                                    border.width: selected ? 1.5 : 0
-                                    border.color: selected ? modelData.mode_color : "transparent"
+                                    opacity: isDragged ? 0.35 : 1.0
+                                    color: isDropTarget
+                                        ? Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.22)
+                                        : (selected
+                                            ? Kirigami.Theme.backgroundColor
+                                            : (tabHover.containsMouse ? Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.07) : "transparent"))
+                                    border.width: isDropTarget ? 2 : (selected ? 1.5 : 0)
+                                    border.color: isDropTarget ? Kirigami.Theme.highlightColor : (selected ? modelData.mode_color : "transparent")
+                                    Accessible.role: Accessible.PageTab
+                                    Accessible.name: modelData.short_name
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -332,7 +413,7 @@ PlasmoidItem {
                                             width: 9
                                             height: 9
                                             radius: 4.5
-                                            color: modelData.mode_color
+                                            color: tabItem.modelData.mode_color
                                             Layout.alignment: Qt.AlignVCenter
                                         }
 
@@ -342,7 +423,7 @@ PlasmoidItem {
 
                                             PC.Label {
                                                 Layout.fillWidth: true
-                                                text: modelData.short_name
+                                                text: tabItem.modelData.short_name
                                                 font.bold: true
                                                 font.pixelSize: 12
                                                 elide: Text.ElideRight
@@ -351,7 +432,7 @@ PlasmoidItem {
 
                                             PC.Label {
                                                 Layout.fillWidth: true
-                                                text: (modelData.is_on ? (Math.round(modelData.target_temp) + "°") : "Off") + " · " + modelData.power_text
+                                                text: (tabItem.modelData.is_on ? (Math.round(tabItem.modelData.target_temp) + "°") : "Off") + " · " + tabItem.modelData.power_text
                                                 font.pixelSize: 10
                                                 opacity: 0.72
                                                 elide: Text.ElideRight
@@ -360,14 +441,166 @@ PlasmoidItem {
                                         }
                                     }
 
+                                    PC.ToolTip {
+                                        y: tabItem.height + 4
+                                        visible: tabHover.containsMouse && root.climates.length > 1 && !roomStrip.dragActive && !tabContextMenu.opened
+                                        text: "Arraste para mudar a ordem ou clique com o botão direito."
+                                    }
+
                                     MouseArea {
                                         id: tabHover
                                         anchors.fill: parent
                                         hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.activeEntityId = modelData.entity_id
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        preventStealing: true
+                                        cursorShape: roomStrip.dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+                                        property bool leftPressed: false
+                                        property real pressStripX: 0
+                                        property real pressStripY: 0
+                                        property real pressLocalX: 0
+
+                                        onPressed: function(mouse) {
+                                            if (mouse.button === Qt.RightButton) {
+                                                leftPressed = false;
+                                                roomStrip.resetDrag();
+                                                if (root.climates.length > 1) {
+                                                    tabContextMenu.roomId = tabItem.modelData.entity_id;
+                                                    tabContextMenu.roomIndex = tabItem.index;
+                                                    tabContextMenu.popup(tabItem, mouse.x, mouse.y);
+                                                }
+                                                return;
+                                            }
+                                            if (mouse.button === Qt.LeftButton) {
+                                                var pt = tabItem.mapToItem(roomStrip, mouse.x, mouse.y);
+                                                pressStripX = pt.x;
+                                                pressStripY = pt.y;
+                                                pressLocalX = mouse.x;
+                                                leftPressed = true;
+                                            }
+                                        }
+
+                                        onPositionChanged: function(mouse) {
+                                            if (!leftPressed || !(mouse.buttons & Qt.LeftButton) || root.climates.length < 2) return;
+                                            var pt = tabItem.mapToItem(roomStrip, mouse.x, mouse.y);
+                                            if (!roomStrip.dragActive) {
+                                                var dx = pt.x - pressStripX;
+                                                var dy = pt.y - pressStripY;
+                                                if (Math.hypot(dx, dy) < 8) return;
+                                                roomStrip.dragActive = true;
+                                                root.draggingRoom = true;
+                                                roomStrip.dragSourceIndex = tabItem.index;
+                                                roomStrip.dragSourceId = tabItem.modelData.entity_id;
+                                                roomStrip.dragOffsetX = pressLocalX;
+                                                roomStrip.dragWidth = tabItem.width;
+                                                roomStrip.dragModelData = tabItem.modelData;
+                                            }
+                                            roomStrip.dragPointerX = pt.x;
+                                            roomStrip.dragTargetIndex = roomStrip.targetIndexForX(pt.x);
+                                        }
+
+                                        onReleased: function(mouse) {
+                                            if (mouse.button !== Qt.LeftButton) return;
+                                            var wasLeftPressed = leftPressed;
+                                            leftPressed = false;
+                                            if (roomStrip.dragActive) {
+                                                var srcId = roomStrip.dragSourceId;
+                                                var srcIdx = roomStrip.dragSourceIndex;
+                                                var dstIdx = roomStrip.dragTargetIndex;
+                                                roomStrip.resetDrag();
+                                                if (dstIdx >= 0 && dstIdx !== srcIdx) {
+                                                    Qt.callLater(function() { root.moveRoom(srcId, dstIdx); });
+                                                }
+                                                return;
+                                            }
+                                            if (wasLeftPressed && mouse.x >= 0 && mouse.x <= tabItem.width && mouse.y >= 0 && mouse.y <= tabItem.height) {
+                                                root.activeEntityId = tabItem.modelData.entity_id;
+                                            }
+                                        }
+
+                                        onCanceled: {
+                                            leftPressed = false;
+                                            roomStrip.resetDrag();
+                                        }
                                     }
                                 }
+                            }
+                        }
+
+                        Rectangle {
+                            id: dragGhost
+                            visible: roomStrip.dragActive && roomStrip.dragModelData !== null
+                            z: 10
+                            y: 4
+                            height: Math.max(0, roomStrip.height - 8)
+                            width: roomStrip.dragWidth
+                            x: Math.max(4, Math.min(roomStrip.dragPointerX - roomStrip.dragOffsetX, roomStrip.width - width - 4))
+                            radius: 8
+                            color: Kirigami.Theme.backgroundColor
+                            border.width: 1.5
+                            border.color: roomStrip.dragModelData ? roomStrip.dragModelData.mode_color : Kirigami.Theme.highlightColor
+                            opacity: 0.92
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 6
+                                spacing: 6
+
+                                Rectangle {
+                                    width: 9
+                                    height: 9
+                                    radius: 4.5
+                                    color: roomStrip.dragModelData ? roomStrip.dragModelData.mode_color : "#94a3b8"
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 0
+
+                                    PC.Label {
+                                        Layout.fillWidth: true
+                                        text: roomStrip.dragModelData ? roomStrip.dragModelData.short_name : ""
+                                        font.bold: true
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                    }
+
+                                    PC.Label {
+                                        Layout.fillWidth: true
+                                        text: roomStrip.dragModelData
+                                            ? ((roomStrip.dragModelData.is_on ? (Math.round(roomStrip.dragModelData.target_temp) + "°") : "Off") + " · " + roomStrip.dragModelData.power_text)
+                                            : ""
+                                        font.pixelSize: 10
+                                        opacity: 0.72
+                                        elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                    }
+                                }
+                            }
+                        }
+
+                        PC.Menu {
+                            id: tabContextMenu
+                            property string roomId: ""
+                            property int roomIndex: -1
+
+                            PC.MenuItem {
+                                text: "Mover para o início"
+                                enabled: tabContextMenu.roomIndex > 0 && !root.configuring
+                                onTriggered: root.moveRoom(tabContextMenu.roomId, 0)
+                            }
+                            PC.MenuItem {
+                                text: "Mover para a esquerda"
+                                enabled: tabContextMenu.roomIndex > 0 && !root.configuring
+                                onTriggered: root.moveRoom(tabContextMenu.roomId, tabContextMenu.roomIndex - 1)
+                            }
+                            PC.MenuItem {
+                                text: "Mover para a direita"
+                                enabled: tabContextMenu.roomIndex >= 0 && tabContextMenu.roomIndex < root.climates.length - 1 && !root.configuring
+                                onTriggered: root.moveRoom(tabContextMenu.roomId, tabContextMenu.roomIndex + 1)
                             }
                         }
                     }
