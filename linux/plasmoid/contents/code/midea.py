@@ -235,6 +235,26 @@ def to_float(val):
         return None
 
 
+def first_sensor(sensors, *keys):
+    for key in keys:
+        if key in sensors:
+            return sensors[key]
+    return None
+
+
+def resolve_power_watts(realtime_w, compressor_w):
+    if compressor_w is None:
+        return realtime_w
+    if realtime_w is None:
+        return compressor_w
+    # Models missing from midea-local's AC_EXCEPTIONS (e.g. 00000Q1A/00000Q1D)
+    # decode C1/0x44 realtime_power as BCD instead of binary (~25-40% of real W).
+    # C1/0x47 compressor_power is a plain binary integer in W. Total power cannot
+    # be below compressor power, so max() fixes affected units now and uses full
+    # realtime_power automatically if Home Assistant fixes decoding later.
+    return max(realtime_w, compressor_w)
+
+
 def get_climates(settings):
     states = ha_request(settings, "/api/states")
     if not isinstance(states, list):
@@ -306,9 +326,27 @@ def get_climates(settings):
         min_temp = to_float(attrs.get("min_temp")) or 16.0
         max_temp = to_float(attrs.get("max_temp")) or 30.0
 
-        power_w = sensors.get(f"sensor.{slug}_potencia_em_tempo_real")
-        cur_kwh = sensors.get(f"sensor.{slug}_consumo_atual_de_energia")
-        tot_kwh = sensors.get(f"sensor.{slug}_consumo_total_de_energia")
+        realtime_w = first_sensor(
+            sensors,
+            f"sensor.{slug}_potencia_em_tempo_real",
+            f"sensor.{slug}_realtime_power",
+        )
+        compressor_w = first_sensor(
+            sensors,
+            f"sensor.{slug}_potencia_do_compressor",
+            f"sensor.{slug}_compressor_power",
+        )
+        power_w = resolve_power_watts(realtime_w, compressor_w)
+        cur_kwh = first_sensor(
+            sensors,
+            f"sensor.{slug}_consumo_atual_de_energia",
+            f"sensor.{slug}_current_energy_consumption",
+        )
+        tot_kwh = first_sensor(
+            sensors,
+            f"sensor.{slug}_consumo_total_de_energia",
+            f"sensor.{slug}_total_energy_consumption",
+        )
 
         climates.append({
             "entity_id": eid,

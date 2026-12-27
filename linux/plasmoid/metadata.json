@@ -6,7 +6,7 @@
     "Description": "Monitoramento e controle dos ares-condicionados Midea via Home Assistant",
     "Icon": "weather-snow",
     "Category": "System Information",
-    "Version": "1.2.0",
+    "Version": "1.2.1",
     "License": "MIT"
   },
   "X-Plasma-API-Minimum-Version": "6.0",

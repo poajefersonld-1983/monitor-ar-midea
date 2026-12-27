@@ -12,6 +12,8 @@ Na raiz do projeto, execute `bash linux/instalar.sh` e adicione o widget **Monit
 
 Em ambas as versões, use **Configurar HA** para informar o endereço e o token do Home Assistant. As posições ficam disponíveis para aparelhos ligados com os seletores de direção expostos pelo Home Assistant.
 
+Na versão **1.2.1** (Windows e KDE Plasma), a leitura de potência em tempo real usa automaticamente o maior valor entre `potencia_em_tempo_real` e `potencia_do_compressor` (com fallback para nomes de entidades em inglês). Isso corrige aparelhos cujos modelos não constam na lista de exceções binárias do `midea-local` no Home Assistant (como `00000Q1A` e `00000Q1D`), evitando valores subestimados pela decodificação BCD, e continua usando a potência total completa automaticamente caso a integração seja corrigida no futuro.
+
 ## Imagens no KDE Plasma
 
 ### Na barra de tarefas

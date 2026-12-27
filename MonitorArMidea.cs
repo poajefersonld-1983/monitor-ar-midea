@@ -17,8 +17,8 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 class HaSettings
 {
@@ -267,7 +267,14 @@ static class HaClient
                     var attrs = d.ContainsKey("attributes") ? d["attributes"] as Dictionary<string, object> : null;
                     string fname = GetStr(attrs, "friendly_name") ?? id;
                     string slug = id.Substring("climate.".Length);
-                    double pVal, ceVal, teVal;
+                    double? realtimeW = FirstSensor(
+                        sensorValues,
+                        "sensor." + slug + "_potencia_em_tempo_real",
+                        "sensor." + slug + "_realtime_power");
+                    double? compressorW = FirstSensor(
+                        sensorValues,
+                        "sensor." + slug + "_potencia_do_compressor",
+                        "sensor." + slug + "_compressor_power");
                     var c = new ClimateEntity
                     {
                         EntityId = id,
@@ -286,9 +293,15 @@ static class HaClient
                         FanModes = GetStrArray(attrs, "fan_modes") ?? new[] { "auto", "silent", "low", "medium", "high", "full" },
                         SwingModes = GetStrArray(attrs, "swing_modes") ?? new[] { "off", "vertical", "horizontal", "both" },
                         PresetModes = GetStrArray(attrs, "preset_modes") ?? new[] { "none", "eco", "boost", "sleep", "comfort", "away" },
-                        PowerWatts = sensorValues.TryGetValue("sensor." + slug + "_potencia_em_tempo_real", out pVal) ? (double?)pVal : null,
-                        CurrentEnergyKwh = sensorValues.TryGetValue("sensor." + slug + "_consumo_atual_de_energia", out ceVal) ? (double?)ceVal : null,
-                        TotalEnergyKwh = sensorValues.TryGetValue("sensor." + slug + "_consumo_total_de_energia", out teVal) ? (double?)teVal : null
+                        PowerWatts = ResolvePowerWatts(realtimeW, compressorW),
+                        CurrentEnergyKwh = FirstSensor(
+                            sensorValues,
+                            "sensor." + slug + "_consumo_atual_de_energia",
+                            "sensor." + slug + "_current_energy_consumption"),
+                        TotalEnergyKwh = FirstSensor(
+                            sensorValues,
+                            "sensor." + slug + "_consumo_total_de_energia",
+                            "sensor." + slug + "_total_energy_consumption")
                     };
                     selectors.TryGetValue("select." + slug + "_airflow_vertical", out c.VerticalAirflow);
                     selectors.TryGetValue("select." + slug + "_airflow_horizontal", out c.HorizontalAirflow);
@@ -339,6 +352,28 @@ static class HaClient
         var arr = d[k] as System.Collections.IList;
         if (arr == null) return null;
         return arr.Cast<object>().Where(x => x != null).Select(x => Convert.ToString(x, CultureInfo.InvariantCulture)).ToArray();
+    }
+
+    static double? FirstSensor(Dictionary<string, double> sensors, params string[] keys)
+    {
+        for (int i = 0; i < keys.Length; i++)
+        {
+            double val;
+            if (sensors.TryGetValue(keys[i], out val)) return val;
+        }
+        return null;
+    }
+
+    static double? ResolvePowerWatts(double? realtimeW, double? compressorW)
+    {
+        if (!compressorW.HasValue) return realtimeW;
+        if (!realtimeW.HasValue) return compressorW;
+        // Models missing from midea-local's AC_EXCEPTIONS (e.g. 00000Q1A/00000Q1D)
+        // decode C1/0x44 realtime_power as BCD instead of binary (~25-40% of real W).
+        // C1/0x47 compressor_power is a plain binary integer in W. Total power cannot
+        // be below compressor power, so Math.Max fixes affected units now and uses full
+        // realtime_power automatically if Home Assistant fixes decoding later.
+        return Math.Max(realtimeW.Value, compressorW.Value);
     }
 }
 
